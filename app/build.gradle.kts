@@ -12,8 +12,12 @@ android {
         applicationId = "com.studio.httpcustom"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0-KUTANG"
+        versionCode = 2
+        versionName = "2.0-KUTANG-HEAVY"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -37,6 +41,12 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 }
 
