@@ -3,137 +3,172 @@ package com.studio.httpcustom.tunnel
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import com.jcraft.jsch.JSch
-import com.jcraft.jsch.Session
-import com.studio.httpcustom.MainActivity
-import com.studio.httpcustom.core.ConfigParser
+import androidx.core.app.NotificationCompat
+import com.studio.httpcustom.R
 import com.studio.httpcustom.core.TunnelState
 import com.studio.httpcustom.core.TunnelStatus
-import java.util.Properties
-import kotlin.concurrent.thread
+import java.util.concurrent.atomic.AtomicBoolean
 
 class TunnelVpnService : VpnService() {
 
-    private var session: Session? = null
-    private var tun: ParcelFileDescriptor? = null
-    private var socksServer: SocksServer? = null
-    @Volatile private var running = false
+    private var vpnInterface: ParcelFileDescriptor? = null
+    private val running = AtomicBoolean(false)
+    private var workerThread: Thread? = null
+    private var sshEngine: SshSocksEngine? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopTunnel()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopTunnel()
+                return START_NOT_STICKY
+            }
+            else -> {
+                val config = intent?.getStringExtra(EXTRA_CONFIG).orEmpty()
+                val udp = intent?.getBooleanExtra(EXTRA_UDP, true) ?: true
+                val mask = intent?.getBooleanExtra(EXTRA_MASK, true) ?: true
+                startForegroundNotification()
+                startTunnel(config, udp, mask)
+                return START_STICKY
+            }
         }
-
-        val configRaw = intent?.getStringExtra(EXTRA_CONFIG).orEmpty()
-        val udpMode = intent?.getBooleanExtra(EXTRA_UDP, false) ?: false
-        val dnsEnabled = intent?.getBooleanExtra(EXTRA_DNS, true) ?: true
-
-        startForeground(NOTIF_ID, buildNotification("Menghubungkan KUTANG..."))
-        thread(isDaemon = true, name = "KutangTunnelWorker") {
-            connect(configRaw, udpMode, dnsEnabled)
-        }
-        return START_STICKY
     }
 
-    private fun connect(configRaw: String, udpMode: Boolean, dnsEnabled: Boolean) {
-        TunnelState.setStatus(TunnelStatus.CONNECTING)
+    private fun startForegroundNotification() {
+        val channelId = "kutang_vpn_heavy"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                channelId,
+                "KUTANG Heavy VPN",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            manager.createNotificationChannel(channel)
+        }
 
-        val cfg = ConfigParser.parse(configRaw).getOrElse {
-            TunnelState.log("ERROR: ${it.message}")
+        val notification: Notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("KUTANG VPN Engine")
+            .setContentText("Menjalankan SSH + TUN forwarder")
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .build()
+
+        startForeground(1001, notification)
+    }
+
+    private fun startTunnel(rawConfig: String, udp: Boolean, mask: Boolean) {
+        if (running.get()) return
+        val cfg = SshSocksEngine.parse(rawConfig)
+        if (cfg == null) {
             TunnelState.setStatus(TunnelStatus.ERROR)
+            TunnelState.log("Config tidak valid. Gunakan host:port@user:pass")
             stopSelf()
             return
         }
 
-        if (cfg.portRange != null && !udpMode) {
-            TunnelState.log("INFO: Config rentang port (${cfg.portRange}) terdeteksi, aktifkan UDP Custom untuk mode UDP.")
-        }
+        running.set(true)
+        TunnelState.setStatus(TunnelStatus.CONNECTING)
+        TunnelState.log("Membangun TUN interface untuk ${cfg.host}:${cfg.port}...")
+
+        val mtu = 1400
+        val builder = Builder()
+            .setSession("KUTANG-HEAVY")
+            .setMtu(mtu)
+            .addAddress("10.66.0.2", 32)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer("1.1.1.1")
+            .addDnsServer("8.8.8.8")
+            .setBlocking(false)
 
         try {
-            val socks = SocksServer(host = "127.0.0.1", port = 1080).also { it.start() }
-            socksServer = socks
+            builder.addDisallowedApplication(packageName)
+        } catch (_: Exception) {
+        }
 
-            val sshPort = if (udpMode) 22 else cfg.port
-            TunnelState.log("SSH: menghubungkan ke ${cfg.host}:$sshPort (${cfg.user})...")
-
-            val jsch = JSch()
-            val s = jsch.getSession(cfg.user, cfg.host, sshPort).apply {
-                setPassword(cfg.pass)
-                setConfig(Properties().apply {
-                    put("StrictHostKeyChecking", "no")
-                    put("PreferredAuthentications", "password,keyboard-interactive")
-                })
-                setServerAliveInterval(10_000)
-                setServerAliveCountMax(3)
-                connect(15_000)
-            }
-            session = s
-            TunnelState.log("SSH: autentikasi sukses sebagai ${cfg.user}")
-
-            val builder = Builder()
-                .setSession("KUTANG")
-                .setMtu(1400)
-                .addAddress("198.18.0.1", 30)
-                .addRoute("0.0.0.0", 0)
-
-            if (dnsEnabled) {
-                builder.addDnsServer("8.8.8.8")
-                builder.addDnsServer("1.1.1.1")
-            }
-
-            tun = builder.establish()
-                ?: throw IllegalStateException("Interface TUN gagal dibuat")
-
-            running = true
-            TunnelState.setStatus(TunnelStatus.CONNECTED)
-            TunnelState.log("CONNECTED • SOCKS 127.0.0.1:1080 • DNS=${if (dnsEnabled) "8.8.8.8" else "Off"}")
-            updateNotification("Terhubung • ${cfg.host}")
-
-            var tick = 0
-            while (running && s.isConnected) {
-                Thread.sleep(1000)
-                tick++
-                if (tick % 15 == 0) {
-                    TunnelState.log("Tunnel aktif ${tick}s")
-                }
-            }
-            if (running) {
-                TunnelState.log("WARN: Sesi SSH terputus dari server")
-            }
-        } catch (_: InterruptedException) {
-            // Keluar normal saat dihentikan
-        } catch (e: Exception) {
-            TunnelState.log("ERROR: ${e.message ?: e.javaClass.simpleName}")
+        val pfd = builder.establish()
+        if (pfd == null) {
+            running.set(false)
             TunnelState.setStatus(TunnelStatus.ERROR)
-        } finally {
-            stopTunnel()
+            TunnelState.log("Builder.establish() gagal (izin VPN belum aktif).")
+            stopSelf()
+            return
+        }
+        vpnInterface = pfd
+
+        workerThread = Thread({
+            val engine = SshSocksEngine(this, localSocksPort = 1080)
+            sshEngine = engine
+
+            var attempt = 0
+            while (running.get() && attempt < 3) {
+                attempt++
+                TunnelState.log("SSH attempt #$attempt -> ${cfg.host}:${cfg.port}")
+                val sshOk = engine.start(cfg, mask)
+                if (!sshOk) {
+                    Thread.sleep(1500)
+                    continue
+                }
+
+                val hasNative = Tun2SocksNative.ensureLoaded()
+                if (!hasNative) {
+                    TunnelState.setStatus(TunnelStatus.ERROR)
+                    TunnelState.log("STOP: libtun2socks.so tidak ditemukan. Pasang binary JNI agar browsing tembus.")
+                    break
+                }
+
+                TunnelState.setStatus(TunnelStatus.CONNECTED)
+                TunnelState.log("CONNECTED: TUN fd=${pfd.fd} -> SOCKS 127.0.0.1:${engine.localSocksPort}")
+
+                val rc = Tun2SocksNative.startTun2Socks(
+                    tunFd = pfd.fd,
+                    mtu = mtu,
+                    socksHost = "127.0.0.1",
+                    socksPort = engine.localSocksPort,
+                    udpRelay = udp
+                )
+                TunnelState.log("tun2socks keluar dengan kode=$rc")
+                if (!running.get()) break
+                Thread.sleep(2000)
+            }
+
+            if (running.get()) {
+                TunnelState.setStatus(TunnelStatus.ERROR)
+                stopTunnel()
+            }
+        }, "KutangHeavyWorker").apply {
+            isDaemon = true
+            start()
         }
     }
 
     private fun stopTunnel() {
-        running = false
-        try { socksServer?.stop() } catch (_: Exception) {}
-        try { session?.disconnect() } catch (_: Exception) {}
-        try { tun?.close() } catch (_: Exception) {}
-        socksServer = null
-        session = null
-        tun = null
+        running.set(false)
+        try {
+            Tun2SocksNative.stopTun2Socks()
+        } catch (_: Exception) {
+        }
+        sshEngine?.stop()
+        sshEngine = null
+
+        try {
+            workerThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        workerThread = null
+
+        try {
+            vpnInterface?.close()
+        } catch (_: Exception) {
+        }
+        vpnInterface = null
 
         TunnelState.setStatus(TunnelStatus.DISCONNECTED)
-        TunnelState.log("DISCONNECTED")
+        TunnelState.log("KUTANG Heavy VPN dihentikan.")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-    }
-
-    override fun onRevoke() {
-        stopTunnel()
-        super.onRevoke()
     }
 
     override fun onDestroy() {
@@ -141,49 +176,11 @@ class TunnelVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun buildNotification(text: String): Notification {
-        val nm = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "KUTANG Tunnel", NotificationManager.IMPORTANCE_LOW)
-            )
-        }
-        val openIntent = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        val stopIntent = PendingIntent.getService(
-            this, 1,
-            Intent(this, TunnelVpnService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        return builder
-            .setContentTitle("KUTANG")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentIntent(openIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", stopIntent)
-            .setOngoing(true)
-            .build()
-    }
-
-    private fun updateNotification(text: String) {
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIF_ID, buildNotification(text))
-    }
-
     companion object {
-        const val ACTION_STOP = "com.studio.httpcustom.STOP"
-        const val EXTRA_CONFIG = "config"
-        const val EXTRA_UDP = "udp"
-        const val EXTRA_DNS = "dns"
-        private const val CHANNEL = "kutang_vpn_channel"
-        private const val NOTIF_ID = 1001
+        const val ACTION_START = "com.studio.httpcustom.action.START"
+        const val ACTION_STOP = "com.studio.httpcustom.action.STOP"
+        const val EXTRA_CONFIG = "extra_config"
+        const val EXTRA_UDP = "extra_udp"
+        const val EXTRA_MASK = "extra_mask"
     }
 }
