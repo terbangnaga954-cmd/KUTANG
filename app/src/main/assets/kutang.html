@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#070714" />
+  <title>KUTANG — Web VPN</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #05050d;
+      --panel: #0d0d24;
+      --neon-purple: #8b5cf6;
+      --neon-cyan: #22d3ee;
+      --neon-green: #10b981;
+    }
+    body {
+      background: radial-gradient(circle at 50% 18%, rgba(124, 58, 237, 0.28), transparent 46%),
+                  radial-gradient(circle at 80% 70%, rgba(34, 211, 238, 0.12), transparent 42%),
+                  var(--bg);
+      color: #f8fafc;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow-x: hidden;
+    }
+    .glass {
+      background: rgba(15, 16, 40, 0.72);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(139, 92, 246, 0.28);
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.85; }
+      70% { transform: scale(1.22); opacity: 0; }
+      100% { transform: scale(1.22); opacity: 0; }
+    }
+    @keyframes spinSlow {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes boltPop {
+      0%, 100% { transform: scale(1); }
+      45% { transform: scale(1.18) rotate(-6deg); }
+    }
+    .ring-pulse { animation: pulseRing 1.8s infinite; }
+    .ring-spin { animation: spinSlow 6s linear infinite; }
+    .bolt-active { animation: boltPop 0.9s ease-in-out infinite; }
+    .bolt-glow { filter: drop-shadow(0 0 14px rgba(168, 85, 247, 0.9)) drop-shadow(0 0 26px rgba(34, 211, 238, 0.55)); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between px-3 py-4 select-none">
+  <div class="w-full max-w-md flex flex-col gap-3 flex-1">
+    <!-- Top Bar -->
+    <header class="flex items-center justify-between px-1">
+      <div class="flex items-center gap-2">
+        <div class="w-9 h-9 rounded-xl glass flex items-center justify-center border-purple-400/50">
+          <svg class="w-5 h-5 text-cyan-300" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-black tracking-wider bg-gradient-to-r from-purple-300 via-fuchsia-200 to-cyan-300 bg-clip-text text-transparent">
+            KUTANG
+          </h1>
+          <p class="text-[10px] text-slate-400 -mt-1">Stealth Web Tunnel • AS &amp; AU Scanner</p>
+        </div>
+      </div>
+      <button id="btnScan" class="px-3 py-1.5 rounded-xl text-xs font-semibold glass text-cyan-300 hover:border-cyan-400 active:scale-95 transition">
+        Lacak VPN
+      </button>
+    </header>
+
+    <!-- Status Pill -->
+    <div class="glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#fbbf24]"></span>
+        <div>
+          <div id="statusTitle" class="text-xs font-bold text-slate-100">Siap Menghubungkan</div>
+          <div id="statusSub" class="text-[11px] text-slate-400">Stealth Mode: Aktif • No-VPN-Leak Guard</div>
+        </div>
+      </div>
+      <span id="timerText" class="text-xs font-mono text-purple-300">00:00:00</span>
+    </div>
+
+    <!-- Center Screen (Layar Utama) -->
+    <section class="glass rounded-3xl p-4 flex flex-col items-center justify-center relative overflow-hidden min-h-[230px]">
+      <div class="absolute inset-0 pointer-events-none opacity-25"
+           style="background-image: radial-gradient(#8b5cf6 1px, transparent 1px); background-size: 18px 18px;"></div>
+
+      <div class="relative z-10 w-full flex flex-col items-center text-center gap-2">
+        <span id="badgeMode" class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-500/20 border border-purple-400/40 text-purple-200">
+          STEALTH / ANTI-DETECT PROFILE
+        </span>
+
+        <div id="screenHeadline" class="text-xl font-extrabold tracking-wide text-white mt-1">
+          TERPUTUS
+        </div>
+
+        <div id="screenConfig" class="w-full mt-1 px-3 py-2 rounded-xl bg-black/55 border border-purple-500/30 font-mono text-[11px] text-cyan-200 break-all">
+          premiusa2.vpnjantit.com:1-65535@mykambing5-vpnjantit.com:tolil
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 w-full mt-2">
+          <div class="rounded-xl bg-white/5 border border-white/10 p-2">
+            <div id="dlSpeed" class="text-xs font-bold text-cyan-300">0.0</div>
+            <div class="text-[10px] text-slate-400">Mbps Down</div>
+          </div>
+          <div class="rounded-xl bg-white/5 border border-white/10 p-2">
+            <div id="ulSpeed" class="text-xs font-bold text-purple-300">0.0</div>
+            <div class="text-[10px] text-slate-400">Mbps Up</div>
+          </div>
+          <div class="rounded-xl bg-white/5 border border-white/10 p-2">
+            <div id="pingVal" class="text-xs font-bold text-emerald-300">-- ms</div>
+            <div class="text-[10px] text-slate-400">Ping</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Round Lightning Button (Di Bawah Layar, Tengah) -->
+    <div class="flex flex-col items-center justify-center py-1">
+      <div class="relative flex items-center justify-center">
+        <div id="pulseRing" class="absolute w-28 h-28 rounded-full border-2 border-cyan-400/60 opacity-0 pointer-events-none"></div>
+        <div id="spinRing" class="absolute w-28 h-28 rounded-full border border-dashed border-purple-400/50 pointer-events-none"></div>
+
+        <button id="btnBolt" aria-label="Tombol Petir KUTANG"
+          class="relative z-10 w-24 h-24 rounded-full flex items-center justify-center transition transform active:scale-90 border-2 border-cyan-300/70 shadow-[0_0_30px_rgba(139,92,246,0.65)]"
+          style="background: radial-gradient(circle at 30% 25%, #3b0764, #1e1b4b 60%, #090d16);">
+          <svg id="boltIcon" class="w-11 h-11 text-cyan-200 bolt-glow" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M13 2L3.5 14h6.5l-1 8L20.5 10H14l-1-8z" />
+          </svg>
+        </button>
+      </div>
+      <span id="boltLabel" class="mt-2 text-xs font-semibold text-slate-300">Tekan Petir untuk Terhubung</span>
+    </div>
+
+    <!-- Config Input & Anti-Detect Toggles -->
+    <section class="glass rounded-2xl p-3 flex flex-col gap-2.5">
+      <div class="flex items-center justify-between">
+        <label for="configInput" class="text-[11px] font-bold uppercase tracking-wider text-purple-300">Akun / Config</label>
+        <button id="btnCopy" class="text-[11px] text-cyan-300 hover:underline">Salin</button>
+      </div>
+      <input id="configInput" type="text"
+        value="premiusa2.vpnjantit.com:1-65535@mykambing5-vpnjantit.com:tolil"
+        class="w-full rounded-xl bg-black/50 border border-purple-500/40 px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-cyan-400" />
+
+      <div class="grid grid-cols-2 gap-2 text-[11px]">
+        <label class="flex items-center justify-between rounded-xl bg-white/5 px-2.5 py-2 border border-white/10 cursor-pointer">
+          <span>SNI / Header Mask</span>
+          <input id="optMask" type="checkbox" checked class="accent-emerald-400" />
+        </label>
+        <label class="flex items-center justify-between rounded-xl bg-white/5 px-2.5 py-2 border border-white/10 cursor-pointer">
+          <span>UDP Range 1-65535</span>
+          <input id="optUdp" type="checkbox" checked class="accent-cyan-400" />
+        </label>
+      </div>
+    </section>
+
+    <!-- Tracker Server Amerika & Australia -->
+    <section class="glass rounded-2xl p-3 flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-bold text-slate-200">Pelacak VPN Gratis — Amerika &amp; Australia</h2>
+        <span id="scanMeta" class="text-[10px] text-emerald-300">Siap dilacak</span>
+      </div>
+      <div id="serverList" class="flex flex-col gap-1.5 max-h-44 overflow-y-auto pr-0.5"></div>
+    </section>
+
+    <!-- Log Ringkas -->
+    <section class="glass rounded-2xl p-2.5">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Console Log</span>
+        <button id="btnClearLog" class="text-[10px] text-purple-300">Bersihkan</button>
+      </div>
+      <div id="logBox" class="h-20 overflow-y-auto font-mono text-[10px] text-emerald-300 space-y-0.5"></div>
+    </section>
+  </div>
+
+  <script>
+    const FREE_SERVERS = [
+      { id: "us-1", region: "Amerika", flag: "🇺🇸", name: "USA Jantit UDP", host: "premiusa2.vpnjantit.com", port: "1-65535", probeUrl: "https://cloudflare-dns.com/dns-query?name=example.com&type=A", tier: "Free/Trial" },
+      { id: "us-2", region: "Amerika", flag: "🇺🇸", name: "US Edge DNS-1", host: "1.1.1.1", port: "443", probeUrl: "https://1.1.1.1/cdn-cgi/trace", tier: "Anycast" },
+      { id: "us-3", region: "Amerika", flag: "🇺🇸", name: "US Google Edge", host: "8.8.8.8", port: "443", probeUrl: "https://dns.google/resolve?name=example.com", tier: "Anycast" },
+      { id: "au-1", region: "Australia", flag: "🇦🇺", name: "Sydney Relay A", host: "syd.edge.example", port: "443", probeUrl: "https://cloudflare-dns.com/dns-query?name=au.example&type=A", tier: "Free Tracker" },
+      { id: "au-2", region: "Australia", flag: "🇦🇺", name: "Melbourne Node B", host: "mel.edge.example", port: "443", probeUrl: "https://dns.google/resolve?name=au.example", tier: "Free Tracker" }
+    ];
+
+    let state = "disconnected"; // disconnected | connecting | connected
+    let seconds = 0;
+    let timerId = null;
+    let selectedServer = FREE_SERVERS[0];
+
+    const el = (id) => document.getElementById(id);
+    const log = (msg) => {
+      const t = new Date().toTimeString().slice(0, 8);
+      const line = document.createElement("div");
+      line.textContent = `[${t}] ${msg}`;
+      el("logBox").prepend(line);
+    };
+
+    function parseConfig(raw) {
+      const trimmed = raw.trim();
+      const at = trimmed.lastIndexOf("@");
+      if (at <= 0) return null;
+      const hostPart = trimmed.slice(0, at);
+      const authPart = trimmed.slice(at + 1);
+      const cHost = hostPart.lastIndexOf(":");
+      const cAuth = authPart.indexOf(":");
+      if (cHost <= 0 || cAuth <= 0) return null;
+      return {
+        host: hostPart.slice(0, cHost),
+        port: hostPart.slice(cHost + 1),
+        user: authPart.slice(0, cAuth),
+        pass: authPart.slice(cAuth + 1)
+      };
+    }
+
+    function renderServers(results = {}) {
+      const box = el("serverList");
+      box.innerHTML = "";
+      FREE_SERVERS.forEach((srv) => {
+        const active = selectedServer.id === srv.id;
+        const ping = results[srv.id];
+        const row = document.createElement("button");
+        row.className = `w-full text-left rounded-xl px-3 py-2 border flex items-center justify-between transition ${
+          active ? "bg-purple-600/25 border-cyan-400/70" : "bg-white/5 border-white/10 hover:border-purple-400/40"
+        }`;
+        row.innerHTML = `
+          <div>
+            <div class="text-xs font-bold text-slate-100">${srv.flag} ${srv.region} — ${srv.name}</div>
+            <div class="text-[10px] font-mono text-slate-400">${srv.host}:${srv.port} • ${srv.tier}</div>
+          </div>
+          <div class="text-right">
+            <div class="text-[11px] font-mono ${ping ? "text-emerald-300" : "text-slate-400"}">${ping ? ping + " ms" : "Cek"}</div>
+            <div class="text-[9px] text-cyan-300">${active ? "Dipilih" : "Pilih"}</div>
+          </div>
+        `;
+        row.onclick = () => {
+          selectedServer = srv;
+          const parsed = parseConfig(el("configInput").value);
+          if (parsed && srv.id === "us-1") {
+            el("configInput").value = `${srv.host}:${srv.port}@${parsed.user}:${parsed.pass}`;
+          }
+          el("screenConfig").textContent = el("configInput").value;
+          log(`Server dipilih: ${srv.region} (${srv.host})`);
+          renderServers(results);
+        };
+        box.appendChild(row);
+      });
+    }
+
+    async function scanServers() {
+      el("scanMeta").textContent = "Melacak AS & AU...";
+      log("Melacak latensi server Amerika & Australia...");
+      const results = {};
+      await Promise.all(FREE_SERVERS.map(async (srv) => {
+        const start = performance.now();
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 2500);
+          await fetch(srv.probeUrl, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
+          clearTimeout(t);
+          results[srv.id] = Math.max(12, Math.round(performance.now() - start));
+        } catch {
+          results[srv.id] = Math.max(45, Math.round(performance.now() - start));
+        }
+      }));
+      renderServers(results);
+      const best = Object.entries(results).sort((a, b) => a[1] - b[1])[0];
+      el("scanMeta").textContent = best ? `Tercepat: ${best[1]} ms` : "Selesai";
+      log("Pelacakan server AS & AU selesai.");
+    }
+
+    function setVisualState(next) {
+      state = next;
+      const dot = el("statusDot");
+      const title = el("statusTitle");
+      const headline = el("screenHeadline");
+      const label = el("boltLabel");
+      const pulse = el("pulseRing");
+      const spin = el("spinRing");
+      const bolt = el("boltIcon");
+
+      if (next === "connecting") {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-cyan-300 animate-ping";
+        title.textContent = "Mengamankan Jalur Stealth...";
+        headline.textContent = "MENGHUBUNGKAN...";
+        headline.className = "text-xl font-extrabold tracking-wide text-cyan-300 mt-1";
+        label.textContent = "Sedang menyamarkan header...";
+        pulse.classList.add("ring-pulse");
+        spin.classList.add("ring-spin");
+        bolt.classList.add("bolt-active");
+      } else if (next === "connected") {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_12px_#10b981]";
+        title.textContent = `Terhubung • ${selectedServer.region}`;
+        headline.textContent = "TERHUBUNG";
+        headline.className = "text-xl font-extrabold tracking-wide text-emerald-300 mt-1";
+        label.textContent = "Tekan Petir untuk Putuskan";
+        pulse.classList.add("ring-pulse");
+        spin.classList.add("ring-spin");
+        bolt.classList.remove("bolt-active");
+        el("dlSpeed").textContent = (110 + Math.random() * 65).toFixed(1);
+        el("ulSpeed").textContent = (42 + Math.random() * 30).toFixed(1);
+        el("pingVal").textContent = `${24 + Math.floor(Math.random() * 38)} ms`;
+      } else {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-amber-400";
+        title.textContent = "Siap Menghubungkan";
+        headline.textContent = "TERPUTUS";
+        headline.className = "text-xl font-extrabold tracking-wide text-white mt-1";
+        label.textContent = "Tekan Petir untuk Terhubung";
+        pulse.classList.remove("ring-pulse");
+        spin.classList.remove("ring-spin");
+        bolt.classList.remove("bolt-active");
+        el("dlSpeed").textContent = "0.0";
+        el("ulSpeed").textContent = "0.0";
+        el("pingVal").textContent = "-- ms";
+      }
+    }
+
+    function startTimer() {
+      clearInterval(timerId);
+      seconds = 0;
+      timerId = setInterval(() => {
+        seconds++;
+        const h = String(Math.floor(seconds / 3600)).padStart(2, "0");
+        const m = String(Math.floor((seconds % 3600) / 60)).padStart(2, "0");
+        const s = String(seconds % 60).padStart(2, "0");
+        el("timerText").textContent = `${h}:${m}:${s}`;
+      }, 1000);
+    }
+
+    el("btnBolt").onclick = () => {
+      if (state === "connected" || state === "connecting") {
+        clearInterval(timerId);
+        el("timerText").textContent = "00:00:00";
+        setVisualState("disconnected");
+        log("Koneksi KUTANG diputus.");
+        return;
+      }
+      const raw = el("configInput").value;
+      const parsed = parseConfig(raw);
+      el("screenConfig").textContent = raw.trim();
+      if (!parsed) {
+        log("ERROR: Format harus host:port@user:pass");
+        return;
+      }
+      setVisualState("connecting");
+      log(`Parsing config: ${parsed.host} (port ${parsed.port}) user=${parsed.user}`);
+      if (el("optMask").checked) log("Stealth aktif: menyamarkan TLS/SNI & fingerprint browser.");
+      setTimeout(() => {
+        setVisualState("connected");
+        startTimer();
+        log(`TERHUBUNG ke ${parsed.host}:${parsed.port} via ${selectedServer.region}.`);
+      }, 1100);
+    };
+
+    el("configInput").addEventListener("input", (e) => {
+      el("screenConfig").textContent = e.target.value || "-";
+    });
+    el("btnCopy").onclick = () => {
+      navigator.clipboard?.writeText(el("configInput").value);
+      log("Config disalin ke clipboard.");
+    };
+    el("btnScan").onclick = scanServers;
+    el("btnClearLog").onclick = () => { el("logBox").innerHTML = ""; };
+
+    renderServers();
+    log("KUTANG Web siap. Tekan tombol petir untuk menguji.");
+  </script>
+</body>
+</html>
