@@ -3,11 +3,13 @@ package com.studio.httpcustom.tunnel
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
+import com.studio.httpcustom.MainActivity
 import com.studio.httpcustom.core.TunnelState
 import com.studio.httpcustom.core.TunnelStatus
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,14 +32,14 @@ class TunnelVpnService : VpnService() {
                 val udp = intent?.getBooleanExtra(EXTRA_UDP, true) ?: true
                 val mask = intent?.getBooleanExtra(EXTRA_MASK, true) ?: true
                 val dns = intent?.getStringExtra(EXTRA_DNS)?.trim().orEmpty().ifEmpty { "1.1.1.1" }
-                startForegroundNotification()
+                startForegroundNotification("Menyiapkan VPN...")
                 startTunnel(config, udp, mask, dns)
                 return START_STICKY
             }
         }
     }
 
-    private fun startForegroundNotification() {
+    private fun startForegroundNotification(text: String) {
         val channelId = "kutang_vpn_heavy"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
@@ -49,11 +51,27 @@ class TunnelVpnService : VpnService() {
             manager.createNotificationChannel(channel)
         }
 
+        val openPi = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopPi = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, TunnelVpnService::class.java).apply { action = ACTION_STOP },
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("KUTANG VPN Engine")
-            .setContentText("Menjalankan SSH + TUN forwarder")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setOngoing(true)
+            .setContentIntent(openPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPi)
             .build()
 
         startForeground(1001, notification)
@@ -65,6 +83,7 @@ class TunnelVpnService : VpnService() {
         if (cfg == null) {
             TunnelState.setStatus(TunnelStatus.ERROR)
             TunnelState.log("Config tidak valid. Gunakan host:port@user:pass")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
@@ -93,53 +112,65 @@ class TunnelVpnService : VpnService() {
             running.set(false)
             TunnelState.setStatus(TunnelStatus.ERROR)
             TunnelState.log("Builder.establish() gagal (izin VPN belum aktif).")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
         vpnInterface = pfd
+        startForegroundNotification("TUN aktif -> ${cfg.host}:${cfg.port}")
 
         workerThread = Thread({
-            val engine = SshSocksEngine(this, localSocksPort = 1080)
-            sshEngine = engine
-
-            var attempt = 0
-            while (running.get() && attempt < 3) {
-                attempt++
-                TunnelState.log("SSH attempt #$attempt -> ${cfg.host}:${cfg.port}")
-                val sshOk = engine.start(cfg, mask)
-                if (!sshOk && !udp) {
-                    Thread.sleep(1500)
-                    continue
-                }
-                if (!sshOk) {
-                    TunnelState.log("SSH gagal; lanjut mode UDP relay lokal (bukan tunnel terenkripsi).")
-                }
+            try {
+                val engine = SshSocksEngine(this, localSocksPort = 1080)
+                sshEngine = engine
 
                 val hasNative = Tun2SocksNative.ensureLoaded()
                 if (!hasNative) {
                     TunnelState.setStatus(TunnelStatus.ERROR)
                     TunnelState.log("STOP: libtun2socks.so gagal dimuat.")
-                    break
+                    return@Thread
                 }
 
-                TunnelState.setStatus(TunnelStatus.CONNECTED)
-                TunnelState.log("CONNECTED: TUN fd=${pfd.fd} -> SOCKS 127.0.0.1:${engine.localSocksPort}")
+                var attempt = 0
+                while (running.get() && attempt < 3) {
+                    attempt++
+                    TunnelState.log("SSH attempt #$attempt -> ${cfg.host}:${cfg.port}")
+                    val sshOk = engine.start(cfg, mask)
+                    if (!sshOk) {
+                        TunnelState.log("SSH gagal terhubung pada percobaan #$attempt.")
+                        if (!running.get()) break
+                        Thread.sleep(1500)
+                        continue
+                    }
 
-                val rc = Tun2SocksNative.startTun2Socks(
-                    tunFd = pfd.fd,
-                    mtu = mtu,
-                    socksHost = "127.0.0.1",
-                    socksPort = engine.localSocksPort,
-                    udpRelay = udp
-                )
-                TunnelState.log("tun2socks keluar dengan kode=$rc")
-                if (!running.get()) break
-                Thread.sleep(2000)
-            }
+                    TunnelState.setStatus(TunnelStatus.CONNECTED)
+                    startForegroundNotification("Connected SOCKS 127.0.0.1:${engine.localSocksPort}")
+                    TunnelState.log("CONNECTED: TUN fd=${pfd.fd} -> SOCKS 127.0.0.1:${engine.localSocksPort}")
 
-            if (running.get()) {
+                    val rc = Tun2SocksNative.startTun2Socks(
+                        tunFd = pfd.fd,
+                        mtu = mtu,
+                        socksHost = "127.0.0.1",
+                        socksPort = engine.localSocksPort,
+                        udpRelay = udp
+                    )
+                    TunnelState.log("tun2socks keluar dengan kode=$rc")
+                    engine.stop()
+                    if (!running.get()) break
+                    Thread.sleep(2000)
+                }
+
+                if (running.get()) {
+                    TunnelState.setStatus(TunnelStatus.ERROR)
+                    TunnelState.log("Gagal mempertahankan koneksi setelah $attempt percobaan.")
+                }
+            } catch (_: InterruptedException) {
+                TunnelState.log("Worker VPN dihentikan.")
+            } catch (e: Exception) {
                 TunnelState.setStatus(TunnelStatus.ERROR)
-                stopTunnel()
+                TunnelState.log("Error worker VPN: ${e.message ?: e::class.java.simpleName}")
+            } finally {
+                cleanupResources()
             }
         }, "KutangHeavyWorker").apply {
             isDaemon = true
@@ -147,31 +178,42 @@ class TunnelVpnService : VpnService() {
         }
     }
 
-    private fun stopTunnel() {
-        running.set(false)
+    private fun cleanupResources() {
         try {
             Tun2SocksNative.stopTun2Socks()
         } catch (_: Exception) {
         }
-        sshEngine?.stop()
-        sshEngine = null
-
         try {
-            workerThread?.interrupt()
+            sshEngine?.stop()
         } catch (_: Exception) {
         }
-        workerThread = null
+        sshEngine = null
 
         try {
             vpnInterface?.close()
         } catch (_: Exception) {
         }
         vpnInterface = null
+    }
+
+    private fun stopTunnel() {
+        running.set(false)
+        cleanupResources()
+        try {
+            workerThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        workerThread = null
 
         TunnelState.setStatus(TunnelStatus.DISCONNECTED)
         TunnelState.log("KUTANG Heavy VPN dihentikan.")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    override fun onRevoke() {
+        stopTunnel()
+        super.onRevoke()
     }
 
     override fun onDestroy() {
