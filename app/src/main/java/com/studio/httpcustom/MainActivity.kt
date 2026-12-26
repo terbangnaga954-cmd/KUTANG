@@ -1,7 +1,6 @@
 package com.studio.httpcustom
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
@@ -21,102 +20,165 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
-    private var pendingConfig = "premiusa2.vpnjantit.com:1-65535@mykambing5-vpnjantit.com:tolil"
-    private var pendingUdp = true
-    private var pendingDns = true
+    private var pendingConfig: String = ""
+    private var pendingUdp: Boolean = true
+    private var pendingMask: Boolean = true
+    private var pendingDns: String = "1.1.1.1"
+    private var lastLoggedCount: Int = 0
 
-    private val vpnLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            startTunnelService(pendingConfig, pendingUdp, pendingDns)
-        } else {
-            TunnelState.log("ERROR: Izin VPN ditolak")
-            pushStatusToWeb("disconnected", "Izin VPN ditolak")
+    private val vpnPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                launchTunnelService(pendingConfig, pendingUdp, pendingMask, pendingDns)
+            } else {
+                TunnelState.setStatus(TunnelStatus.ERROR)
+                TunnelState.log("Izin VPN ditolak oleh pengguna.")
+                pushStateToWeb("disconnected", "Izin VPN ditolak oleh pengguna.")
+            }
         }
-    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
 
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    syncStateToWeb()
-                }
-            }
-            webChromeClient = WebChromeClient()
-            addJavascriptInterface(KutangBridge(), "KutangBridge")
-            loadUrl("file:///android_asset/kutang.html")
+        webView = findViewById(R.id.webView)
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
-        setContentView(webView)
+        webView.webChromeClient = WebChromeClient()
+        webView.addJavascriptInterface(KutangBridge(), "KutangBridge")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                syncCurrentState()
+            }
+        }
+
+        webView.loadUrl("file:///android_asset/kutang.html")
 
         lifecycleScope.launch {
-            TunnelState.status.collect { syncStateToWeb() }
+            TunnelState.status.collect { status ->
+                val stateStr = when (status) {
+                    TunnelStatus.CONNECTED -> "connected"
+                    TunnelStatus.CONNECTING -> "connecting"
+                    TunnelStatus.DISCONNECTED -> "disconnected"
+                    TunnelStatus.ERROR -> "disconnected"
+                }
+                val latestMsg = TunnelState.logs.value.lastOrNull().orEmpty()
+                pushStateToWeb(stateStr, latestMsg)
+            }
+        }
+
+        lifecycleScope.launch {
+            TunnelState.logs.collect { logs ->
+                if (logs.size > lastLoggedCount) {
+                    val newItems = logs.subList(lastLoggedCount, logs.size)
+                    lastLoggedCount = logs.size
+                    newItems.forEach { entry ->
+                        pushStateToWeb(currentStatusString(), entry)
+                    }
+                }
+            }
         }
     }
 
-    private fun syncStateToWeb() {
-        val mapped = when (TunnelState.status.value) {
-            TunnelStatus.CONNECTED -> "connected"
-            TunnelStatus.CONNECTING -> "connecting"
-            TunnelStatus.DISCONNECTED, TunnelStatus.ERROR -> "disconnected"
-        }
-        val lastLog = TunnelState.logs.value.lastOrNull() ?: ""
-        pushStatusToWeb(mapped, lastLog)
+    private fun currentStatusString(): String = when (TunnelState.status.value) {
+        TunnelStatus.CONNECTED -> "connected"
+        TunnelStatus.CONNECTING -> "connecting"
+        TunnelStatus.DISCONNECTED -> "disconnected"
+        TunnelStatus.ERROR -> "disconnected"
     }
 
-    private fun pushStatusToWeb(state: String, msg: String) {
-        val safeMsg = msg.replace("\\", "\\\\").replace("'", "\\'")
+    private fun syncCurrentState() {
+        val statusStr = currentStatusString()
+        val latestMsg = TunnelState.logs.value.lastOrNull() ?: "Siap."
+        pushStateToWeb(statusStr, latestMsg)
+    }
+
+    private fun pushStateToWeb(state: String, message: String) {
+        val safeState = state.replace("'", "\\'")
+        val safeMsg = message.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
         runOnUiThread {
-            webView.evaluateJavascript(
-                "window.onKutangNativeStatus && window.onKutangNativeStatus('$state', '$safeMsg');",
-                null
-            )
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.onKutangNativeStatus && window.onKutangNativeStatus('$safeState', '$safeMsg');",
+                    null
+                )
+            }
         }
     }
 
-    private fun requestOrStartTunnel(config: String, udp: Boolean, dns: Boolean) {
+    private fun requestOrStartVpn(
+        config: String,
+        udp: Boolean,
+        mask: Boolean,
+        dns: String = "1.1.1.1"
+    ) {
         pendingConfig = config
         pendingUdp = udp
+        pendingMask = mask
         pendingDns = dns
 
-        val prepare = VpnService.prepare(this)
-        if (prepare != null) {
-            vpnLauncher.launch(prepare)
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            TunnelState.setStatus(TunnelStatus.CONNECTING)
+            TunnelState.log("Menunggu dialog izin VPN Android...")
+            vpnPermissionLauncher.launch(prepareIntent)
         } else {
-            startTunnelService(config, udp, dns)
+            launchTunnelService(config, udp, mask, dns)
         }
     }
 
-    private fun startTunnelService(config: String, udp: Boolean, dns: Boolean) {
-        val intent = Intent(this, TunnelVpnService::class.java)
-            .putExtra(TunnelVpnService.EXTRA_CONFIG, config)
-            .putExtra(TunnelVpnService.EXTRA_UDP, udp)
-            .putExtra(TunnelVpnService.EXTRA_DNS, dns)
+    private fun launchTunnelService(config: String, udp: Boolean, mask: Boolean, dns: String) {
+        val intent = Intent(this, TunnelVpnService::class.java).apply {
+            action = TunnelVpnService.ACTION_START
+            putExtra(TunnelVpnService.EXTRA_CONFIG, config)
+            putExtra(TunnelVpnService.EXTRA_UDP, udp)
+            putExtra(TunnelVpnService.EXTRA_MASK, mask)
+            putExtra(TunnelVpnService.EXTRA_DNS, dns)
+        }
         startForegroundService(intent)
     }
 
     private fun stopTunnelService() {
-        startService(
-            Intent(this, TunnelVpnService::class.java)
-                .setAction(TunnelVpnService.ACTION_STOP)
-        )
+        val intent = Intent(this, TunnelVpnService::class.java).apply {
+            action = TunnelVpnService.ACTION_STOP
+        }
+        startForegroundService(intent)
     }
 
     inner class KutangBridge {
         @JavascriptInterface
-        fun connect(config: String, udp: Boolean, dns: Boolean) {
-            runOnUiThread { requestOrStartTunnel(config, udp, dns) }
+        fun connect(config: String, udp: Boolean, mask: Boolean) {
+            runOnUiThread {
+                requestOrStartVpn(config, udp, mask, "1.1.1.1")
+            }
+        }
+
+        @JavascriptInterface
+        fun connectWithDns(config: String, udp: Boolean, mask: Boolean, dns: String) {
+            runOnUiThread {
+                val safeDns = dns.trim().ifEmpty { "1.1.1.1" }
+                requestOrStartVpn(config, udp, mask, safeDns)
+            }
         }
 
         @JavascriptInterface
         fun disconnect() {
-            runOnUiThread { stopTunnelService() }
+            runOnUiThread {
+                stopTunnelService()
+            }
+        }
+
+        @JavascriptInterface
+        fun requestStatus() {
+            runOnUiThread {
+                syncCurrentState()
+            }
         }
     }
 }
