@@ -5,20 +5,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object Tun2SocksNative {
     private val loaded = AtomicBoolean(false)
+
+    @Volatile
     private var nativeAvailable = false
+
+    fun isAvailable(): Boolean = nativeAvailable
 
     fun ensureLoaded(): Boolean {
         if (loaded.get()) return nativeAvailable
-        loaded.set(true)
-        return try {
-            System.loadLibrary("tun2socks")
-            nativeAvailable = true
-            TunnelState.log("Native libtun2socks.so termuat.")
-            true
-        } catch (e: UnsatisfiedLinkError) {
-            nativeAvailable = false
-            TunnelState.log("libtun2socks.so belum ada di jniLibs: ${e.message}")
-            false
+        synchronized(this) {
+            if (loaded.get()) return nativeAvailable
+            return try {
+                System.loadLibrary("tun2socks")
+                nativeAvailable = true
+                TunnelState.log("Native libtun2socks.so termuat.")
+                true
+            } catch (t: Throwable) {
+                nativeAvailable = false
+                TunnelState.log("Gagal memuat libtun2socks.so: ${t.javaClass.simpleName}: ${t.message}")
+                false
+            } finally {
+                loaded.set(true)
+            }
         }
     }
 
