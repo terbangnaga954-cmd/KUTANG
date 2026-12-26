@@ -8,7 +8,6 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
-import com.studio.httpcustom.R
 import com.studio.httpcustom.core.TunnelState
 import com.studio.httpcustom.core.TunnelStatus
 import java.util.concurrent.atomic.AtomicBoolean
@@ -108,15 +107,18 @@ class TunnelVpnService : VpnService() {
                 attempt++
                 TunnelState.log("SSH attempt #$attempt -> ${cfg.host}:${cfg.port}")
                 val sshOk = engine.start(cfg, mask)
-                if (!sshOk) {
+                if (!sshOk && !udp) {
                     Thread.sleep(1500)
                     continue
+                }
+                if (!sshOk) {
+                    TunnelState.log("SSH gagal; lanjut mode UDP relay lokal (bukan tunnel terenkripsi).")
                 }
 
                 val hasNative = Tun2SocksNative.ensureLoaded()
                 if (!hasNative) {
                     TunnelState.setStatus(TunnelStatus.ERROR)
-                    TunnelState.log("STOP: libtun2socks.so tidak ditemukan. Pasang binary JNI agar browsing tembus.")
+                    TunnelState.log("STOP: libtun2socks.so gagal dimuat.")
                     break
                 }
 
