@@ -30,8 +30,9 @@ class TunnelVpnService : VpnService() {
                 val config = intent?.getStringExtra(EXTRA_CONFIG).orEmpty()
                 val udp = intent?.getBooleanExtra(EXTRA_UDP, true) ?: true
                 val mask = intent?.getBooleanExtra(EXTRA_MASK, true) ?: true
+                val dns = intent?.getStringExtra(EXTRA_DNS)?.trim().orEmpty().ifEmpty { "1.1.1.1" }
                 startForegroundNotification()
-                startTunnel(config, udp, mask)
+                startTunnel(config, udp, mask, dns)
                 return START_STICKY
             }
         }
@@ -52,14 +53,14 @@ class TunnelVpnService : VpnService() {
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("KUTANG VPN Engine")
             .setContentText("Menjalankan SSH + TUN forwarder")
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setOngoing(true)
             .build()
 
         startForeground(1001, notification)
     }
 
-    private fun startTunnel(rawConfig: String, udp: Boolean, mask: Boolean) {
+    private fun startTunnel(rawConfig: String, udp: Boolean, mask: Boolean, dns: String) {
         if (running.get()) return
         val cfg = SshSocksEngine.parse(rawConfig)
         if (cfg == null) {
@@ -71,7 +72,7 @@ class TunnelVpnService : VpnService() {
 
         running.set(true)
         TunnelState.setStatus(TunnelStatus.CONNECTING)
-        TunnelState.log("Membangun TUN interface untuk ${cfg.host}:${cfg.port}...")
+        TunnelState.log("Membangun TUN interface untuk ${cfg.host}:${cfg.port} (DNS=$dns)...")
 
         val mtu = 1400
         val builder = Builder()
@@ -79,7 +80,7 @@ class TunnelVpnService : VpnService() {
             .setMtu(mtu)
             .addAddress("10.66.0.2", 32)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("1.1.1.1")
+            .addDnsServer(dns)
             .addDnsServer("8.8.8.8")
             .setBlocking(false)
 
@@ -182,5 +183,6 @@ class TunnelVpnService : VpnService() {
         const val EXTRA_CONFIG = "extra_config"
         const val EXTRA_UDP = "extra_udp"
         const val EXTRA_MASK = "extra_mask"
+        const val EXTRA_DNS = "extra_dns"
     }
 }
