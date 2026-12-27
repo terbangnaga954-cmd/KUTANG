@@ -1,55 +1,10 @@
-name: Build HTTP Custom Studio APK
-
-on:
-  push:
-    branches: [ "main" ]
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: "17"
+          submodules: recursive
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 34
-          build-tools: "34.0.0"
-          ndk: "26.3.11579264"
-          cmake: "3.22.1"
-
-      - name: Cache Gradle & CMake build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            app/.cxx
-          key: gradle-ndk-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/CMakeLists.txt') }}
-          restore-keys: |
-            gradle-ndk-${{ runner.os }}-
-
-      - name: Grant execute permission to gradlew
-        run: chmod +x ./gradlew
-
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: http-custom-studio-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-error: true
+      - name: Fetch hev-socks5-tunnel (jika tidak pakai submodule)
+        run: |
+          if [ ! -f app/src/main/cpp/hev-socks5-tunnel/src/hev-main.c ]; then
+            git clone --recursive --depth 1 https://github.com/heiher/hev-socks5-tunnel.git app/src/main/cpp/hev-socks5-tunnel
+          fi
