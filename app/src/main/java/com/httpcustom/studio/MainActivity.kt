@@ -31,7 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.httpcustom.studio.service.HttpCustomVpnService
+import com.httpcustom.studio.tunnel.HttpCustomVpnService
 import com.httpcustom.studio.ui.MainViewModel
 
 class MainActivity : ComponentActivity() {
@@ -57,16 +57,17 @@ private fun StudioScreen(viewModel: MainViewModel) {
 
     fun startVpnService() {
         val intent = Intent(context, HttpCustomVpnService::class.java).apply {
-            action = HttpCustomVpnService.ACTION_START
+            action = HttpCustomVpnService.ACTION_CONNECT
             putExtra(HttpCustomVpnService.EXTRA_CONFIG, uiState.config.trim())
             putExtra(HttpCustomVpnService.EXTRA_DNS, uiState.dns.trim().ifEmpty { "1.1.1.1" })
+            putExtra(HttpCustomVpnService.EXTRA_UDP, true)
         }
         ContextCompat.startForegroundService(context, intent)
     }
 
     fun stopVpnService() {
         val intent = Intent(context, HttpCustomVpnService::class.java).apply {
-            action = HttpCustomVpnService.ACTION_STOP
+            action = HttpCustomVpnService.ACTION_DISCONNECT
         }
         context.startService(intent)
     }
@@ -91,7 +92,7 @@ private fun StudioScreen(viewModel: MainViewModel) {
         OutlinedTextField(
             value = uiState.config,
             onValueChange = viewModel::updateConfig,
-            label = { Text("Config / Server") },
+            label = { Text("Config (host:port@user:pass)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
