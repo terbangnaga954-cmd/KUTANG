@@ -229,6 +229,7 @@ class HttpCustomVpnService : VpnService() {
         const val EXTRA_CONFIG = "extra_config"
         const val EXTRA_DNS = "extra_dns"
         const val EXTRA_MASK_HEADERS = "extra_mask_headers"
+        const val EXTRA_UDP = "extra_udp"
 
         private val _vpnState = MutableStateFlow(VpnState.DISCONNECTED)
         val vpnState: StateFlow<VpnState> = _vpnState.asStateFlow()
