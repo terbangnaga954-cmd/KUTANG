@@ -2,7 +2,7 @@ package com.httpcustom.studio.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.httpcustom.studio.service.HttpCustomVpnService
+import com.httpcustom.studio.tunnel.HttpCustomVpnService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +25,7 @@ class MainViewModel : ViewModel() {
     val uiState: StateFlow<MainUiState> = combine(
         configFlow,
         dnsFlow,
-        HttpCustomVpnService.vpnState,
+        HttpCustomVpnService.statusFlow,
         HttpCustomVpnService.logs
     ) { config: String, dns: String, state: HttpCustomVpnService.VpnState, logs: List<String> ->
         MainUiState(
